@@ -61,6 +61,13 @@ describe("CompleteLessonHandler: success", () => {
     });
   });
 
+  it("ignores a user_id in the body (snake_case too)", async () => {
+    const { handler, deps } = setup();
+    await handler.handle(post({ ...validBody, user_id: "22222222-2222-2222-2222-222222222222" }));
+    expect(deps.completeLesson).toHaveBeenCalledWith(expect.objectContaining({ userId: USER_ID }));
+    expect(JSON.stringify((deps.completeLesson as jest.Mock).mock.calls[0][0])).not.toContain("2222");
+  });
+
   it("defaults the time zone to UTC and drops unknown answer fields", async () => {
     const { handler, deps } = setup();
     await handler.handle(post({ lessonId: LESSON_ID, answers: [{ questionId: "q1", choiceId: "a", score: 100 }] }));
@@ -107,6 +114,21 @@ describe("CompleteLessonHandler: Error 2 (400)", () => {
     ["a duplicate question", { ...validBody, answers: [ANSWERS[0], ANSWERS[0]] }, "answers"],
     ["an invalid time zone", { ...validBody, timezone: "Mars/Olympus_Mons" }, "timezone"],
     ["a body over 16 KB", JSON.stringify({ ...validBody, padding: "x".repeat(17 * 1024) }), "body"],
+    // Wrong JSON types, one field at a time.
+    ["a null body", "null", "body"],
+    ["a JSON string body", JSON.stringify("hello"), "body"],
+    ["a numeric lessonId", { ...validBody, lessonId: 42 }, "lessonId"],
+    ["answers as an object", { ...validBody, answers: { questionId: "q1", choiceId: "a" } }, "answers"],
+    ["answers as a string", { ...validBody, answers: "q1=a" }, "answers"],
+    ["a null answer", { ...validBody, answers: [null] }, "answers[0]"],
+    ["an answer that is an array", { ...validBody, answers: [["q1", "a"]] }, "answers[0]"],
+    ["a numeric questionId", { ...validBody, answers: [{ questionId: 1, choiceId: "a" }] }, "answers[0]"],
+    ["a numeric choiceId", { ...validBody, answers: [{ questionId: "q1", choiceId: 1 }] }, "answers[0]"],
+    ["a numeric timezone", { ...validBody, timezone: -8 }, "timezone"],
+    ["a null timezone", { ...validBody, timezone: null }, "timezone"],
+    // The content format's ID rule is a shape rule (contract v1.1): checked before the lesson lookup.
+    ["a questionId that breaks the ID rule", { ...validBody, answers: [{ questionId: "Q1", choiceId: "a" }] }, "answers[0].questionId"],
+    ["a choiceId that breaks the ID rule", { ...validBody, answers: [{ questionId: "q1", choiceId: "a".repeat(33) }] }, "answers[0].choiceId"],
   ])("%s → 400", async (_, body, field) => {
     const { handler, deps } = setup();
     const error = await errorOf(handler.handle(post(body)));

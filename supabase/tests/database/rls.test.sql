@@ -6,7 +6,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(16);
+select plan(17);
 
 -- Fixtures (as the postgres superuser): two users, one published and one
 -- unpublished lesson, and a completion for each user.
@@ -49,6 +49,12 @@ select is((select count(*)::int from public.events), 0, 'A cannot read events');
 -- rejects INSERT with an error.
 update public.users set xp = 9999 where id = '00000000-0000-0000-0000-0000000000a1';
 select is((select xp from public.users), 0, 'A cannot give themselves XP');
+
+-- Progress is written only by complete_lesson, so a client can't raise its
+-- own best score or completion count either.
+update public.progress set best_score = 99, completion_count = 50
+where user_id = '00000000-0000-0000-0000-0000000000a1';
+select is((select best_score::int from public.progress), 3, 'A cannot update their own progress');
 
 delete from public.progress;
 select is((select count(*)::int from public.progress), 1, 'A cannot delete progress');

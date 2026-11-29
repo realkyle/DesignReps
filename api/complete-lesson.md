@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v1, approved Oct 18, 2026. The implementation must follow this document; change the contract first, then the code. |
+| **Status** | v1, approved Oct 18, 2026; v1.1, Nov 29, 2026 (the ID format is a shape rule; see [Errors](#errors)). The implementation must follow this document; change the contract first, then the code. |
 | **Type** | Supabase Edge Function (TypeScript / Deno) |
 | **Endpoint** | `POST {SUPABASE_URL}/functions/v1/complete-lesson` |
 | **Auth** | Signed-in user (Supabase Auth access token) |
@@ -45,8 +45,8 @@ This is the **only** way a user earns XP, extends a streak or unlocks a lesson. 
 |---|---|---|---|
 | `lessonId` | string (UUID) | Yes | Must be an existing, published lesson or scenario. |
 | `answers` | array | Yes | Exactly one entry per question in the lesson, with no duplicates and no unknown IDs. Scenarios use the same shape: one entry per guided step. |
-| `answers[].questionId` | string | Yes | A question ID from the lesson's JSON content. |
-| `answers[].choiceId` | string | Yes | A choice ID belonging to that question. |
+| `answers[].questionId` | string | Yes | A question ID from the lesson's JSON content. IDs use the content format's ID rule: 1-32 characters of `a-z`, `0-9` or `-` (`content/README.md`). |
+| `answers[].choiceId` | string | Yes | A choice ID belonging to that question. Same ID rule. |
 | `timezone` | string | No | An IANA time zone name, used to decide what "today" means for the streak. Defaults to `UTC`; invalid names are rejected. |
 
 The client does **not** send a score or XP. Grading happens on the server, against the lesson content stored in the database.
@@ -142,7 +142,7 @@ interface ApiError {
 
 **Check order:** auth → body validation → lesson exists → lesson unlocked. The first failing check decides the error. For example, a malformed request from a signed-out user gets `401`.
 
-Body validation happens in two parts. Shape rules (JSON, UUID, answer objects, duplicates, time zone) are checked first. Rules that need the lesson's content (unknown question or choice, missing answer) can only be checked once the lesson is found, so they run after the `404` check and before the `403` check.
+Body validation happens in two parts. Shape rules (JSON, UUID, answer objects, the ID rule, duplicates, time zone) are checked first. An ID that breaks the ID rule can't belong to any lesson, so it fails here, before the lesson lookup: an unknown lesson with `questionId: "Q1"` gets `400` (`details.reason: "unknown question"`), not `404`. Rules that need the lesson's content (unknown question or choice, missing answer) can only be checked once the lesson is found, so they run after the `404` check and before the `403` check.
 
 ---
 
@@ -230,10 +230,11 @@ The whole request runs as **one database transaction**: either everything below 
 | Levels | Crossing a threshold → `leveledUp` · staying within a level → no level-up · level 5 → `nextLevelXp: null` |
 | Streak | First ever → 1 · same day → unchanged · next day → +1 · gap of 2+ days → reset to 1 · `longest` kept after a reset · time zone moves the day boundary · repeat completion still extends the streak |
 | Unlocking | First completion unlocks the next lesson · last lesson → `null` · repeat → `null` |
-| Error 1 (401) | No token · expired token |
-| Error 2 (400) | Invalid JSON · bad UUID · missing answer · duplicate question · unknown choice · invalid time zone |
+| Error 1 (401) | No token · expired token · a token that isn't a signed-in user's (anon key, no subject) |
+| Error 2 (400) | Invalid JSON · bad UUID · missing answer · duplicate question · unknown choice · invalid time zone · wrong JSON types · answers for a different lesson · ID that breaks the ID rule |
 | Error 3 (404) | Unknown lesson ID · unpublished lesson |
 | Error 4 (403) | Submitting lesson 2 before lesson 1 |
+| Check order | Unknown lesson with bad answers → 404 · locked lesson with bad answers → 400 |
 | Atomicity | Simulated failure partway through → no partial writes |
 
 ## Decisions (confirmed Oct 18, 2026)
