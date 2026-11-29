@@ -7,11 +7,12 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(58);
+select plan(68);
 
 -- -----------------------------------------------------------------------------
 -- Fixtures: 2 users, 1 track with lesson 1, lesson 2, a scenario (3) and an
 -- unpublished lesson (4). Each lesson has 2 questions: q1 → a, q2 → b.
+-- A second track has one lesson (o1) with different questions: x1 → a, x2 → b.
 -- -----------------------------------------------------------------------------
 insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-0000000000a1', 'test-a@example.com'),
@@ -43,6 +44,13 @@ from fixture_content f, (values
   ('00000000-0000-0000-0000-0000000000b4', 'unpublished',  'lesson',   4, false)
 ) as v(id, slug, kind, position, published);
 
+insert into public.tracks (id, slug, title, position, is_published)
+values ('00000000-0000-0000-0000-0000000000f2', 'other-track', 'Other track', 100, true);
+insert into public.lessons (id, track_id, slug, title, kind, position, content, is_published)
+select '00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000f2', 'other-one', 'other-one',
+  'lesson', 1, replace(replace(content::text, '"q1"', '"x1"'), '"q2"', '"x2"')::jsonb, true
+from fixture_content;
+
 -- Shorthands.
 create temp table ids as select
   '00000000-0000-0000-0000-0000000000a1'::uuid as user_a,
@@ -51,6 +59,7 @@ create temp table ids as select
   '00000000-0000-0000-0000-0000000000b2'::uuid as l2,
   '00000000-0000-0000-0000-0000000000b3'::uuid as s3,
   '00000000-0000-0000-0000-0000000000b4'::uuid as l4,
+  '00000000-0000-0000-0000-0000000000c1'::uuid as o1,
   '[{"questionId":"q1","choiceId":"a"},{"questionId":"q2","choiceId":"b"}]'::jsonb as all_right,
   '[{"questionId":"q1","choiceId":"b"},{"questionId":"q2","choiceId":"b"}]'::jsonb as one_wrong;
 
@@ -103,6 +112,25 @@ select is(
                      'details', jsonb_build_object('requiredLessonId', l1)),
   'lesson 2 before lesson 1 → 403 naming lesson 1') from ids;
 
+select is(
+  (select public.complete_lesson(user_a, '00000000-0000-0000-0000-0000000000ee', all_right, 'UTC') -> 'error' -> 'details' from ids),
+  '{"lessonId": "00000000-0000-0000-0000-0000000000ee"}'::jsonb, 'unknown lesson → 404 naming the lesson');
+
+-- Answers for a different lesson: IDs are checked against THIS lesson only.
+select is(public.complete_lesson(user_a, o1, all_right, 'UTC') -> 'error' -> 'details',
+  '{"field": "answers[0].questionId", "reason": "unknown question"}'::jsonb,
+  'lesson 1''s answers sent to another lesson → 400 unknown question') from ids;
+select is(public.complete_lesson(user_a, l1, '[{"questionId":"x1","choiceId":"a"},{"questionId":"x2","choiceId":"b"}]', 'UTC')
+    -> 'error' -> 'details',
+  '{"field": "answers[0].questionId", "reason": "unknown question"}'::jsonb,
+  'another lesson''s answers sent to lesson 1 → 400 unknown question') from ids;
+
+-- Check order (contract "Check order"): 404 before the content rules, content rules before 403.
+select is(pg_temp.error_code(gen_random_uuid(), '[{"questionId":"q9","choiceId":"a"}]'), 'LESSON_NOT_FOUND',
+  'unknown lesson with bad answers → 404, not 400') from ids;
+select is(pg_temp.error_code(l2, '[{"questionId":"q9","choiceId":"a"}]'), 'INVALID_REQUEST',
+  'locked lesson with bad answers → 400, not 403') from ids;
+
 select is((select count(*)::int from public.progress, ids where user_id = user_a), 0, 'errors write no progress');
 select is((select xp from public.users, ids where id = user_a), 0, 'errors award no XP');
 
@@ -147,6 +175,27 @@ select is((select r -> 'streak' from r2), '{"current": 1, "longest": 1, "extende
 select is((select (best_score, completion_count)::text from public.progress, ids where user_id = user_a and lesson_id = l1),
   '(2,2)', 'repeat keeps the best score and counts the completion');
 select is((select count(*)::int from public.events, ids where user_id = user_a), 2, 'repeat still logs an event');
+
+-- =============================================================================
+-- Replay: the exact first submission (one_wrong) sent again, same day
+-- =============================================================================
+-- now() is fixed inside this transaction, so move the progress row's times
+-- back first to see which ones the replay changes (the streak day is untouched).
+update public.progress set completed_at = now() - interval '2 days', last_completed_at = now() - interval '1 day'
+where user_id = (select user_a from ids) and lesson_id = (select l1 from ids);
+
+create temp table r2b as select public.complete_lesson(user_a, l1, one_wrong, 'UTC') as r from ids;
+
+select is((select (r ->> 'alreadyCompleted', r ->> 'xpAwarded', r ->> 'totalXp')::text from r2b), '(true,0,10)',
+  'replayed submission → alreadyCompleted, 0 XP, total still 10');
+select is((select xp from public.users, ids where id = user_a), 10, 'replay awards no XP on the users row');
+select is((select count(*)::int from public.progress, ids where user_id = user_a and lesson_id = l1), 1,
+  'replay adds no second progress row');
+select is((select (best_score, completion_count)::text from public.progress, ids where user_id = user_a and lesson_id = l1),
+  '(2,3)', 'replay with a lower score keeps the best score and counts the completion');
+select is((select (completed_at = now() - interval '2 days', last_completed_at = now())::text
+           from public.progress, ids where user_id = user_a and lesson_id = l1),
+  '(t,t)', 'replay moves last_completed_at only; the first completion time is kept');
 
 -- =============================================================================
 -- Next day: lesson 2, last active yesterday

@@ -8,6 +8,7 @@
  */
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 
+import { AccessTokenVerifier } from "../_shared/http/AccessTokenVerifier.ts";
 import { RESPONSE_HEADERS } from "../_shared/http/Http.ts";
 import { RequestLog } from "../_shared/http/RequestLog.ts";
 import { CompleteLessonHandler } from "./CompleteLessonHandler.ts";
@@ -15,15 +16,11 @@ import { CompleteLessonHandler } from "./CompleteLessonHandler.ts";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
+const tokens = new AccessTokenVerifier(admin.auth);
 
 const handler = new CompleteLessonHandler({
-  async verifyAccessToken(token) {
-    // Verifies the token's signature and expiry. Only signed-in users
-    // (role "authenticated") count: the public key alone is not a user.
-    const { data, error } = await admin.auth.getClaims(token);
-    if (error || !data?.claims?.sub || data.claims.role !== "authenticated") return null;
-    return data.claims.sub;
-  },
+  // Checks signature and expiry; only signed-in users count (unit-tested in AccessTokenVerifier.test.ts).
+  verifyAccessToken: (token) => tokens.userIdOf(token),
 
   async completeLesson({ userId, lessonId, answers, timezone }) {
     const { data, error } = await admin.rpc("complete_lesson", {
