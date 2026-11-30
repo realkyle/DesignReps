@@ -81,6 +81,25 @@ export class LoadTestAccounts {
     return `designreps.app+load${String(index).padStart(2, "0")}@gmail.com`;
   }
 
+  /**
+   * A password that passes Auth's strictest built-in rule (lower and upper
+   * case letters, digits and symbols), whatever the project's setting:
+   * `random` (e.g. base64url bytes) plus one character of each class.
+   */
+  static strongPassword(random: string): string {
+    return `${random}aA1!`;
+  }
+
+  /**
+   * Auth's short error code from a response body (e.g. `weak_password`,
+   * `email_exists`), formatted for an error message. Empty if there is none.
+   * Only the code is shown: the message text can echo the email.
+   */
+  static authErrorCode(body: string): string {
+    const code = (SupabaseTestClient.parse(body) as { error_code?: unknown } | undefined)?.error_code;
+    return typeof code === "string" && /^[a-z_]{1,64}$/.test(code) ? `, ${code}` : "";
+  }
+
   /** Throws unless `email` is a load account. */
   static assertLoadEmail(email: string): void {
     if (!LoadTestAccounts.EMAIL_PATTERN.test(email)) {
@@ -176,7 +195,9 @@ export class LoadTestAccounts {
         password: this.config.password,
         email_confirm: true,
       });
-      if (response.status !== 200) throw new Error(`Could not create load account ${i} (HTTP ${response.status}).`);
+      if (response.status !== 200) {
+        throw new Error(`Could not create load account ${i} (HTTP ${response.status}${LoadTestAccounts.authErrorCode(response.body)}).`);
+      }
     }
   }
 
