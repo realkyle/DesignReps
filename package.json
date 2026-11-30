@@ -58,6 +58,8 @@
     "seed:push": "npm run seed:build && supabase db push --linked --include-seed",
     "monitor:trigger": "tsx scripts/monitoring/trigger-test-errors.ts",
     "perf:complete-lesson": "tsx scripts/perf/measure-complete-lesson.ts",
+    "perf:load": "tsx scripts/perf/run-load-test.ts",
+    "perf:load:cleanup": "tsx scripts/perf/run-load-test.ts cleanup",
     "perf:explain": "docker exec -i supabase_db_DesignReps psql -U postgres -d postgres -q < scripts/perf/explain-lookups.sql"
   },
   "private": true,

@@ -1,0 +1,242 @@
+import { type Call, LoadTest } from "../LoadTest";
+import type { LoadSession } from "../LoadTestAccounts";
+import { SupabaseTestClient } from "../SupabaseTestClient";
+
+const LESSON = {
+  id: "11111111-1111-1111-1111-111111111111",
+  content: { steps: [{ type: "question", id: "q1", choices: [{ id: "a" }] }] },
+};
+
+type Init = { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal };
+
+/**
+ * Virtual time: timers fire in order of their due time, and the clock jumps
+ * straight to each one. Requests really overlap (many are pending at once),
+ * but a test with 550 calls of "100 ms" still finishes in milliseconds.
+ */
+class VirtualTime {
+  now = 0;
+  private queue: { at: number; seq: number; fire: () => void }[] = [];
+  private seq = 0;
+
+  schedule = (ms: number, fire: () => void): (() => void) => {
+    const entry = { at: this.now + ms, seq: this.seq++, fire };
+    this.queue.push(entry);
+    return () => {
+      this.queue = this.queue.filter((e) => e !== entry);
+    };
+  };
+
+  /** Fires timers until `promise` settles. */
+  async drive<T>(promise: Promise<T>): Promise<T> {
+    let settled = false;
+    promise.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (settled) return promise;
+      if (this.queue.length === 0) throw new Error("Nothing scheduled, but the run has not finished.");
+      this.queue.sort((a, b) => a.at - b.at || a.seq - b.seq);
+      const next = this.queue.shift()!;
+      this.now = next.at;
+      next.fire();
+    }
+  }
+}
+
+/** How a fake complete-lesson call should behave. `call` counts from 0 per token. */
+type Behavior = (token: string, call: number) => { ms: number; status?: number; throws?: boolean };
+
+/** A fake Supabase whose complete-lesson calls take virtual time and track concurrency. */
+function fakeSupabase(behavior: Behavior, options: { lessonStatus?: number } = {}) {
+  const time = new VirtualTime();
+  const callsByToken = new Map<string, number>();
+  const inFlightByToken = new Map<string, number>();
+  let inFlight = 0;
+  const stats = { maxInFlight: 0, maxInFlightPerToken: 0, aborted: 0, completeCalls: 0, tokenOrder: [] as string[] };
+  const reply = (status: number, json: unknown) => ({ status, text: async (): Promise<string> => JSON.stringify(json) });
+
+  const fetch = jest.fn((url: string, init: Init) => {
+    if (url.includes("/rest/v1/lessons?")) {
+      const status = options.lessonStatus ?? 200;
+      return Promise.resolve(reply(status, status === 200 ? [LESSON] : {}));
+    }
+    if (!url.endsWith("/functions/v1/complete-lesson")) return Promise.resolve(reply(404, {}));
+
+    const token = init.headers.Authorization.replace("Bearer ", "");
+    const call = callsByToken.get(token) ?? 0;
+    callsByToken.set(token, call + 1);
+    stats.completeCalls++;
+    stats.tokenOrder.push(token);
+    const plan = behavior(token, call);
+
+    inFlight++;
+    inFlightByToken.set(token, (inFlightByToken.get(token) ?? 0) + 1);
+    stats.maxInFlight = Math.max(stats.maxInFlight, inFlight);
+    stats.maxInFlightPerToken = Math.max(stats.maxInFlightPerToken, inFlightByToken.get(token)!);
+    const done = () => {
+      inFlight--;
+      inFlightByToken.set(token, inFlightByToken.get(token)! - 1);
+    };
+
+    return new Promise<ReturnType<typeof reply>>((resolve, reject) => {
+      const cancel = time.schedule(plan.ms, () => {
+        done();
+        if (plan.throws) reject(new TypeError("fetch failed"));
+        else resolve(reply(plan.status ?? 200, {}));
+      });
+      init.signal?.addEventListener("abort", () => {
+        cancel();
+        done();
+        stats.aborted++;
+        reject(new Error("aborted"));
+      });
+    });
+  });
+
+  const client = SupabaseTestClient.of("https://example.supabase.co", "sb_publishable_test", fetch);
+  const loadTest = LoadTest.of(client, () => time.now, time.schedule);
+  return { loadTest, time, stats, fetch };
+}
+
+function session(users: number): LoadSession {
+  return { probeToken: "probe", userTokens: Array.from({ length: users }, (_, i) => `user-${i}`) };
+}
+
+const userIndex = (token: string): number => Number(token.replace("user-", ""));
+const PLAN = { repeatCallsPerUser: 10, timeoutMs: 10_000 };
+
+describe("LoadTest.run", () => {
+  it("times the cold start alone, then a burst of first completions, then the sustained loop", async () => {
+    // Probe 900 ms; burst: user i takes 100 + i ms; sustained: every call 200 ms.
+    const { loadTest, time, stats } = fakeSupabase((token, call) => {
+      if (token === "probe") return { ms: 900 };
+      return { ms: call === 0 ? 100 + userIndex(token) : 200 };
+    });
+
+    const report = await time.drive(loadTest.run(session(50), PLAN));
+
+    expect(report.lessonId).toBe(LESSON.id);
+    expect(report.users).toBe(50);
+    expect(report.coldStart).toEqual({ outcome: "200", ms: 900 });
+    const [burst, sustained] = report.phases;
+    // 50 calls of 100..149 ms all in flight together: wall time is the slowest.
+    expect(burst).toMatchObject({ requests: 50, ok: 50, failed: 0, p50Ms: 124, p95Ms: 147, maxMs: 149, wallMs: 149 });
+    expect(burst.requestsPerSecond).toBeCloseTo(50_000 / 149);
+    // 50 users x 10 calls of 200 ms, one at a time per user: 2000 ms of wall time.
+    expect(sustained).toMatchObject({ requests: 500, ok: 500, failed: 0, p50Ms: 200, p95Ms: 200, maxMs: 200, wallMs: 2000 });
+    expect(sustained.requestsPerSecond).toBe(250);
+    expect(report.failed).toBe(0);
+    expect(stats.completeCalls).toBe(551);
+  });
+
+  it("keeps every user to one request in flight, while all users overlap", async () => {
+    const { loadTest, time, stats } = fakeSupabase((token, call) => ({ ms: 50 + ((userIndex(token) * 7 + call * 13) % 40) }));
+    await time.drive(loadTest.run(session(50), PLAN));
+    expect(stats.maxInFlightPerToken).toBe(1);
+    expect(stats.maxInFlight).toBe(50);
+  });
+
+  it("counts non-2xx responses by status code", async () => {
+    const { loadTest, time } = fakeSupabase((token, call) => {
+      if (call === 0 && token === "user-3") return { ms: 100, status: 500 };
+      if (call === 0 && token === "user-4") return { ms: 100, status: 500 };
+      if (call === 0 && token === "user-9") return { ms: 100, status: 503 };
+      if (call === 5 && token === "user-1") return { ms: 100, status: 429 };
+      return { ms: 100 };
+    });
+
+    const report = await time.drive(loadTest.run(session(50), PLAN));
+
+    expect(report.phases[0]).toMatchObject({ requests: 50, ok: 47, failed: 3, failuresByOutcome: { "500": 2, "503": 1 } });
+    expect(report.phases[1]).toMatchObject({ requests: 500, ok: 499, failed: 1, failuresByOutcome: { "429": 1 } });
+    expect(report.failed).toBe(4);
+  });
+
+  it("aborts a request still open at the timeout and counts it as a timeout", async () => {
+    const { loadTest, time, stats } = fakeSupabase((token, call) => ({ ms: token === "user-2" && call === 0 ? 60_000 : 100 }));
+
+    const report = await time.drive(loadTest.run(session(5), { repeatCallsPerUser: 2, timeoutMs: 10_000 }));
+
+    expect(report.phases[0]).toMatchObject({ requests: 5, ok: 4, failed: 1, failuresByOutcome: { timeout: 1 }, maxMs: 10_000 });
+    expect(stats.aborted).toBe(1);
+    // The timed-out user carries on in the sustained phase.
+    expect(report.phases[1]).toMatchObject({ requests: 10, ok: 10, failed: 0 });
+  });
+
+  it("counts a fetch that throws as a network failure, and still finishes the run", async () => {
+    const { loadTest, time } = fakeSupabase((token, call) => ({ ms: 100, throws: token === "user-0" && call === 1 }));
+
+    const report = await time.drive(loadTest.run(session(3), { repeatCallsPerUser: 2, timeoutMs: 10_000 }));
+
+    expect(report.phases[1]).toMatchObject({ requests: 6, ok: 5, failed: 1, failuresByOutcome: { network: 1 } });
+    expect(report.failed).toBe(1);
+  });
+
+  it("counts a failed cold-start call in the total", async () => {
+    const { loadTest, time } = fakeSupabase((token) => ({ ms: 100, status: token === "probe" ? 502 : 200 }));
+    const report = await time.drive(loadTest.run(session(2), { repeatCallsPerUser: 1, timeoutMs: 10_000 }));
+    expect(report.coldStart).toEqual({ outcome: "502", ms: 100 });
+    expect(report.failed).toBe(1);
+  });
+
+  it("stops before sending load when the lesson can't be loaded", async () => {
+    const { loadTest, time, stats } = fakeSupabase(() => ({ ms: 100 }), { lessonStatus: 401 });
+    await expect(time.drive(loadTest.run(session(2), PLAN))).rejects.toThrow("HTTP 401");
+    expect(stats.completeCalls).toBe(0);
+  });
+
+  it("sends each user's own token and the first-choice answers", async () => {
+    const { loadTest, time, fetch } = fakeSupabase(() => ({ ms: 10 }));
+    await time.drive(loadTest.run(session(2), { repeatCallsPerUser: 1, timeoutMs: 10_000 }));
+
+    const completes = fetch.mock.calls.filter(([url]) => url.endsWith("/functions/v1/complete-lesson"));
+    expect(completes.map(([, init]) => init.headers.Authorization)).toEqual([
+      "Bearer probe",
+      "Bearer user-0",
+      "Bearer user-1",
+      "Bearer user-0",
+      "Bearer user-1",
+    ]);
+    expect(JSON.parse(completes[0][1].body!)).toEqual({
+      lessonId: LESSON.id,
+      answers: [{ questionId: "q1", choiceId: "a" }],
+      timezone: "UTC",
+    });
+  });
+
+  it.each([
+    [{ users: 0, plan: PLAN }, "at least 1 virtual user"],
+    [{ users: 1, plan: { ...PLAN, repeatCallsPerUser: 0 } }, "Repeat calls"],
+    [{ users: 1, plan: { ...PLAN, timeoutMs: 0 } }, "Timeout"],
+  ])("rejects a bad plan %#", async ({ users, plan }, message) => {
+    const { loadTest } = fakeSupabase(() => ({ ms: 10 }));
+    await expect(loadTest.run(session(users), plan)).rejects.toThrow(message);
+  });
+});
+
+describe("LoadTest.summarize", () => {
+  it("counts partial failures exactly and keeps failed calls in the latencies", () => {
+    const calls: Call[] = [
+      ...Array.from({ length: 47 }, (_, i) => ({ outcome: "200", ms: 100 + i })),
+      { outcome: "500", ms: 5 },
+      { outcome: "timeout", ms: 10_000 },
+      { outcome: "network", ms: 1 },
+    ];
+    const report = LoadTest.summarize("burst", calls, 2000);
+    expect(report).toEqual({
+      phase: "burst",
+      requests: 50,
+      ok: 47,
+      failed: 3,
+      failuresByOutcome: { "500": 1, timeout: 1, network: 1 },
+      p50Ms: 122,
+      p95Ms: 145,
+      maxMs: 10_000,
+      wallMs: 2000,
+      requestsPerSecond: 25,
+    });
+  });
+});
