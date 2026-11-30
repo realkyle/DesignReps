@@ -42,7 +42,7 @@ function fakeAuth(
         const body = JSON.parse(init.body!);
         log.push(`create ${body.email}`);
         const status = options.createStatus?.(body.email) ?? 200;
-        if (status !== 200) return reply(status, {});
+        if (status !== 200) return reply(status, { code: status, error_code: "weak_password", msg: `rejected ${body.email}` });
         if (body.email_confirm !== true) return reply(400, {});
         users.push({ id: `id-${nextId++}`, email: body.email });
         return reply(200, { id: users[users.length - 1].id });
@@ -110,6 +110,20 @@ describe("LoadTestAccounts email guard", () => {
   });
 });
 
+describe("LoadTestAccounts helpers", () => {
+  it("makes a password with lower, upper, digit and symbol even from a random part with none", () => {
+    const password = LoadTestAccounts.strongPassword("------------");
+    for (const pattern of [/[a-z]/, /[A-Z]/, /\d/, /[!@#$%^&*]/]) expect(password).toMatch(pattern);
+  });
+
+  it("reads only Auth's short error code, never the message", () => {
+    expect(LoadTestAccounts.authErrorCode('{"code":422,"error_code":"weak_password","msg":"Password should contain..."}')).toBe(", weak_password");
+    expect(LoadTestAccounts.authErrorCode('{"msg":"someone@example.com already registered"}')).toBe("");
+    expect(LoadTestAccounts.authErrorCode('{"error_code":"has spaces @ example.com"}')).toBe("");
+    expect(LoadTestAccounts.authErrorCode("not json")).toBe("");
+  });
+});
+
 describe("LoadTestAccounts.withAccounts", () => {
   it("clears leftovers, creates confirmed accounts, passes the tokens, then deletes them", async () => {
     const leftover = { id: "old-1", email: "designreps.app+load02@gmail.com" };
@@ -150,7 +164,7 @@ describe("LoadTestAccounts.withAccounts", () => {
     });
     const accounts = LoadTestAccounts.of(client, CONFIG, sleep, PACING);
 
-    await expect(accounts.withAccounts(async () => "never")).rejects.toThrow("Could not create load account 2 (HTTP 422).");
+    await expect(accounts.withAccounts(async () => "never")).rejects.toThrow("Could not create load account 2 (HTTP 422, weak_password).");
     expect(users).toEqual([]);
   });
 

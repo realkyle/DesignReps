@@ -44,7 +44,7 @@ async function main(): Promise<void> {
   const client = SupabaseTestClient.of(url, publishableKey, (input, init) => fetch(input, init));
   const accounts = LoadTestAccounts.of(
     client,
-    { secretKey: process.env.SUPABASE_SECRET_KEY, userCount: users, password: randomBytes(24).toString("base64url") },
+    { secretKey: process.env.SUPABASE_SECRET_KEY, userCount: users, password: LoadTestAccounts.strongPassword(randomBytes(24).toString("base64url")) },
     (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   );
 
