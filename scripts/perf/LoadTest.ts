@@ -1,5 +1,6 @@
-import { LatencyStats } from "./LatencyStats";
+import { LatencyStats, type LatencySummary } from "./LatencyStats";
 import type { LoadSession } from "./LoadTestAccounts";
+import { ServerTiming, type ServerSplit } from "./ServerTiming";
 import { type CompletionBody, SupabaseTestClient } from "./SupabaseTestClient";
 
 /** How much load to send. */
@@ -26,6 +27,20 @@ export type Outcome = string;
 export interface Call {
   outcome: Outcome;
   ms: number;
+  /** The server's own split, when the response had a usable `Server-Timing` header. */
+  server?: ServerSplit;
+}
+
+/**
+ * The server-side split for a phase, from the calls whose response had a
+ * `Server-Timing` header (`samples` of them). Each summary is absent when no
+ * call reported that step, e.g. `db` when every call failed before the database.
+ */
+export interface ServerPhaseTiming {
+  samples: number;
+  total?: LatencySummary;
+  auth?: LatencySummary;
+  db?: LatencySummary;
 }
 
 /** Results for one phase. Latencies include failed requests, so a slow failure still shows. */
@@ -42,6 +57,8 @@ export interface PhaseReport {
   /** From the phase's first request start to its last response. */
   wallMs: number;
   requestsPerSecond: number;
+  /** The server's split of the same calls; compare `server.db` with Postgres's own times. */
+  server: ServerPhaseTiming;
 }
 
 /** The whole run. `failed` counts every request, the cold-start call included. */
@@ -137,7 +154,25 @@ export class LoadTest {
       ...LatencyStats.summarize(calls.map((c) => c.ms)),
       wallMs,
       requestsPerSecond: wallMs > 0 ? (calls.length * 1000) / wallMs : 0,
+      server: LoadTest.serverTiming(calls),
     };
+  }
+
+  /** Percentiles of each server step over the calls that reported it. Failed calls count too, like the latencies. */
+  static serverTiming(calls: readonly Call[]): ServerPhaseTiming {
+    const splits = calls.flatMap((c) => (c.server ? [c.server] : []));
+    const summary = (pick: (s: ServerSplit) => number | undefined): LatencySummary | undefined => {
+      const samples = splits.map(pick).filter((v): v is number => v !== undefined);
+      return samples.length > 0 ? LatencyStats.summarize(samples) : undefined;
+    };
+    const timing: ServerPhaseTiming = { samples: splits.length };
+    const total = summary((s) => s.totalMs);
+    const auth = summary((s) => s.authMs);
+    const db = summary((s) => s.dbMs);
+    if (total) timing.total = total;
+    if (auth) timing.auth = auth;
+    if (db) timing.db = db;
+    return timing;
   }
 
   private async phase(name: string, send: () => Promise<Call[]>): Promise<PhaseReport> {
@@ -162,7 +197,10 @@ export class LoadTest {
         this.client.request("POST", "/functions/v1/complete-lesson", { bearer: token, body, signal: controller.signal }),
         timedOut,
       ]);
-      return { outcome: response === "timeout" ? "timeout" : String(response.status), ms: this.now() - started };
+      const ms = this.now() - started;
+      if (response === "timeout") return { outcome: "timeout", ms };
+      const server = ServerTiming.parse(response.serverTiming);
+      return { outcome: String(response.status), ms, ...(server ? { server } : {}) };
     } catch {
       return { outcome: controller.signal.aborted ? "timeout" : "network", ms: this.now() - started };
     } finally {

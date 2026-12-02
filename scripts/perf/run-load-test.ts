@@ -17,6 +17,7 @@
  */
 import { randomBytes } from "node:crypto";
 
+import type { LatencySummary } from "./LatencyStats";
 import { LoadTest, type PhaseReport } from "./LoadTest";
 import { LoadTestAccounts } from "./LoadTestAccounts";
 import { SupabaseTestClient } from "./SupabaseTestClient";
@@ -73,15 +74,26 @@ async function main(): Promise<void> {
   const r = outcome.result;
 
   const ms = (n: number): string => `${Math.round(n)} ms`;
+  const stats = (name: string, s: LatencySummary | undefined): string =>
+    s ? `${name} p50 ${ms(s.p50Ms)} / p95 ${ms(s.p95Ms)} / max ${ms(s.maxMs)}` : `${name} not reported`;
+  // The server's own split (Server-Timing): total is inside the function, db is the
+  // complete_lesson call (gateway, PostgREST, pool, Postgres), auth is the token check.
+  const server = (p: PhaseReport): string =>
+    p.server.samples === 0
+      ? "server: no Server-Timing header in any response"
+      : `server (${p.server.samples} of ${p.requests}): ${[stats("total", p.server.total), stats("db", p.server.db), stats("auth", p.server.auth)].join("   ")}`;
   const failures = (p: PhaseReport): string =>
     p.failed === 0 ? "none" : Object.entries(p.failuresByOutcome).map(([k, n]) => `${k} x${n}`).join(", ");
 
   console.log(`\ncomplete-lesson load test on ${target}, started ${startedAt} (UTC), lesson ${r.lessonId}`);
   console.log(`  ${r.users} concurrent users, ${repeatCallsPerUser} repeat calls each, timeout ${ms(TIMEOUT_MS)}`);
-  console.log(`  cold start (1 call before the load): ${ms(r.coldStart.ms)}, outcome ${r.coldStart.outcome}`);
+  const cold = r.coldStart.server;
+  const coldSplit = cold ? `; server total ${ms(cold.totalMs!)}, db ${cold.dbMs === undefined ? "n/a" : ms(cold.dbMs)}` : "";
+  console.log(`  cold start (1 call before the load): ${ms(r.coldStart.ms)}, outcome ${r.coldStart.outcome}${coldSplit}`);
   for (const p of r.phases) {
     console.log(`  ${p.phase}: ${p.requests} requests in ${ms(p.wallMs)} (${p.requestsPerSecond.toFixed(1)} req/s)`);
     console.log(`    p50 ${ms(p.p50Ms)}   p95 ${ms(p.p95Ms)}   max ${ms(p.maxMs)}   ok ${p.ok}   failed ${p.failed} (${failures(p)})`);
+    console.log(`    ${server(p)}`);
   }
   const total = 1 + r.phases.reduce((sum, p) => sum + p.requests, 0);
   console.log(`  total: ${total} requests, ${r.failed} failed (${((100 * r.failed) / total).toFixed(2)}% error rate)`);

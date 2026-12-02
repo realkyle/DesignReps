@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v1, approved Oct 18, 2026; v1.1, Nov 29, 2026 (the ID format is a shape rule; see [Errors](#errors)). The implementation must follow this document; change the contract first, then the code. |
+| **Status** | v1, approved Oct 18, 2026; v1.1, Nov 29, 2026 (the ID format is a shape rule; see [Errors](#errors)); v1.2, Dec 2, 2026 (per-step timing in the log line and a `Server-Timing` response header; see [Logging and timing](#logging-and-timing)). The implementation must follow this document; change the contract first, then the code. |
 | **Type** | Supabase Edge Function (TypeScript / Deno) |
 | **Endpoint** | `POST {SUPABASE_URL}/functions/v1/complete-lesson` |
 | **Auth** | Signed-in user (Supabase Auth access token) |
@@ -219,6 +219,34 @@ The whole request runs as **one database transaction**: either everything below 
 
 95% of requests finish in **under 1 second**, measured from Edge Function logs during user testing (plan metric 4).
 
+## Logging and timing
+
+*Added in v1.2 (Dec 2, 2026) to find where time goes under load. It changes no status, body or error.*
+
+**Log line.** Every request writes one JSON line (`supabase/functions/_shared/http/RequestLog.ts`), for example:
+
+```json
+{"fn":"complete-lesson","level":"info","status":200,"ms":1750,"authMs":3,"dbMs":1700}
+```
+
+| Field | Meaning |
+|---|---|
+| `level` | `info` below 400, `warn` for 4xx, `error` for 5xx |
+| `code` | The API error code, only when the response is an error |
+| `ms` | The whole request inside the function, from the handler's start to the response |
+| `authMs` | Checking the access token (`getClaims`). Left out when no token was checked (for example, no `Authorization` header) |
+| `dbMs` | The `complete_lesson` call as the function sees it: the trip to the API gateway, PostgREST, waiting for a database connection, and Postgres itself. Left out when the request never reached the database (401, 400) |
+
+The line never holds a user ID, token, answers or request body.
+
+**Response header.** Every response from the handler carries a standard [`Server-Timing`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Server-Timing) header with the same steps, in milliseconds:
+
+```
+Server-Timing: auth;dur=3, db;dur=1700, total;dur=1750
+```
+
+A step that did not run is left out. The header is sent on every response, 401 and 405 included; it reveals only step durations, and the status code already shows which path a request took. Clients must not depend on the header; it exists so the load test (`npm run perf:load`) can report the server-side split for every request. The client's own time minus `total` is everything outside the handler: the network, the gateway, and any wait for an Edge worker (queueing or boot) before the handler starts.
+
 ---
 
 ## Test plan (maps to the 20+ Edge Function tests)
@@ -236,6 +264,7 @@ The whole request runs as **one database transaction**: either everything below 
 | Error 4 (403) | Submitting lesson 2 before lesson 1 |
 | Check order | Unknown lesson with bad answers → 404 · locked lesson with bad answers → 400 |
 | Atomicity | Simulated failure partway through → no partial writes |
+| Logging and timing (v1.2, Jest) | Steps timed on success and on a thrown error · a step that never ran is left out of the log and the header · `ms`, `authMs`, `dbMs` rounded · load test parses the header and ignores a malformed one |
 
 ## Decisions (confirmed Oct 18, 2026)
 

@@ -47,7 +47,7 @@ class VirtualTime {
 }
 
 /** How a fake complete-lesson call should behave. `call` counts from 0 per token. */
-type Behavior = (token: string, call: number) => { ms: number; status?: number; throws?: boolean };
+type Behavior = (token: string, call: number) => { ms: number; status?: number; throws?: boolean; serverTiming?: string };
 
 /** A fake Supabase whose complete-lesson calls take virtual time and track concurrency. */
 function fakeSupabase(behavior: Behavior, options: { lessonStatus?: number } = {}) {
@@ -56,7 +56,11 @@ function fakeSupabase(behavior: Behavior, options: { lessonStatus?: number } = {
   const inFlightByToken = new Map<string, number>();
   let inFlight = 0;
   const stats = { maxInFlight: 0, maxInFlightPerToken: 0, aborted: 0, completeCalls: 0, tokenOrder: [] as string[] };
-  const reply = (status: number, json: unknown) => ({ status, text: async (): Promise<string> => JSON.stringify(json) });
+  const reply = (status: number, json: unknown, serverTiming: string | null = null) => ({
+    status,
+    text: async (): Promise<string> => JSON.stringify(json),
+    headers: { get: (name: string): string | null => (name === "Server-Timing" ? serverTiming : null) },
+  });
 
   const fetch = jest.fn((url: string, init: Init) => {
     if (url.includes("/rest/v1/lessons?")) {
@@ -85,7 +89,7 @@ function fakeSupabase(behavior: Behavior, options: { lessonStatus?: number } = {
       const cancel = time.schedule(plan.ms, () => {
         done();
         if (plan.throws) reject(new TypeError("fetch failed"));
-        else resolve(reply(plan.status ?? 200, {}));
+        else resolve(reply(plan.status ?? 200, {}, plan.serverTiming ?? null));
       });
       init.signal?.addEventListener("abort", () => {
         cancel();
@@ -130,6 +134,36 @@ describe("LoadTest.run", () => {
     expect(sustained.requestsPerSecond).toBe(250);
     expect(report.failed).toBe(0);
     expect(stats.completeCalls).toBe(551);
+  });
+
+  it("reads each response's Server-Timing header into the phase's server split", async () => {
+    // Burst: the server reports db = 1000 + i ms for user i; sustained: every call db 1500.
+    const { loadTest, time } = fakeSupabase((token, call) => {
+      if (token === "probe") return { ms: 900, serverTiming: "auth;dur=5, db;dur=700, total;dur=720" };
+      if (call === 0) {
+        const i = userIndex(token);
+        return { ms: 1200 + i, serverTiming: `auth;dur=3, db;dur=${1000 + i}, total;dur=${1100 + i}` };
+      }
+      return { ms: 1800, serverTiming: "auth;dur=2, db;dur=1500, total;dur=1600" };
+    });
+
+    const report = await time.drive(loadTest.run(session(50), PLAN));
+
+    expect(report.coldStart).toEqual({ outcome: "200", ms: 900, server: { authMs: 5, dbMs: 700, totalMs: 720 } });
+    expect(report.phases[0].server).toEqual({
+      samples: 50,
+      total: { p50Ms: 1124, p95Ms: 1147, maxMs: 1149 },
+      auth: { p50Ms: 3, p95Ms: 3, maxMs: 3 },
+      db: { p50Ms: 1024, p95Ms: 1047, maxMs: 1049 },
+    });
+    expect(report.phases[1].server).toMatchObject({ samples: 500, db: { p50Ms: 1500, p95Ms: 1500, maxMs: 1500 } });
+  });
+
+  it("reports zero server samples when the server sends no header, and a malformed header counts as none", async () => {
+    const { loadTest, time } = fakeSupabase((token) => ({ ms: 100, ...(token === "user-0" ? { serverTiming: "total;dur=oops" } : {}) }));
+    const report = await time.drive(loadTest.run(session(2), { repeatCallsPerUser: 1, timeoutMs: 10_000 }));
+    expect(report.coldStart).toEqual({ outcome: "200", ms: 100 });
+    expect(report.phases.map((p) => p.server)).toEqual([{ samples: 0 }, { samples: 0 }]);
   });
 
   it("keeps every user to one request in flight, while all users overlap", async () => {
@@ -237,6 +271,34 @@ describe("LoadTest.summarize", () => {
       maxMs: 10_000,
       wallMs: 2000,
       requestsPerSecond: 25,
+      server: { samples: 0 },
+    });
+  });
+
+  it("summarizes the server split only over calls that reported it, failed calls included", () => {
+    const calls: Call[] = [
+      { outcome: "200", ms: 1800, server: { authMs: 2, dbMs: 1700, totalMs: 1750 } },
+      { outcome: "200", ms: 1900, server: { authMs: 4, dbMs: 1600, totalMs: 1650 } },
+      { outcome: "500", ms: 900, server: { authMs: 3, dbMs: 800, totalMs: 850 } },
+      // A 401: auth ran, the database didn't.
+      { outcome: "401", ms: 60, server: { authMs: 1, totalMs: 5 } },
+      // No header (e.g. a timeout or a gateway error).
+      { outcome: "timeout", ms: 10_000 },
+    ];
+    expect(LoadTest.summarize("mixed", calls, 10_000).server).toEqual({
+      samples: 4,
+      total: { p50Ms: 850, p95Ms: 1750, maxMs: 1750 },
+      auth: { p50Ms: 2, p95Ms: 4, maxMs: 4 },
+      db: { p50Ms: 1600, p95Ms: 1700, maxMs: 1700 },
+    });
+  });
+
+  it("leaves out a step no call reported", () => {
+    const calls: Call[] = [{ outcome: "401", ms: 50, server: { authMs: 1, totalMs: 4 } }];
+    expect(LoadTest.summarize("auth only", calls, 50).server).toEqual({
+      samples: 1,
+      total: { p50Ms: 4, p95Ms: 4, maxMs: 4 },
+      auth: { p50Ms: 1, p95Ms: 1, maxMs: 1 },
     });
   });
 });

@@ -2,7 +2,7 @@
 export type Fetch = (
   input: string,
   init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal },
-) => Promise<{ status: number; text(): Promise<string> }>;
+) => Promise<{ status: number; text(): Promise<string>; headers?: { get(name: string): string | null } }>;
 
 /** A published lesson as PostgREST returns it: only the fields the scripts need. */
 export interface LessonRow {
@@ -53,8 +53,15 @@ export class SupabaseTestClient {
     return new SupabaseTestClient(url.replace(/\/+$/, ""), publishableKey, fetch);
   }
 
-  /** Sends one JSON request and returns the status and raw body. */
-  async request(method: string, path: string, options: RequestOptions = {}): Promise<{ status: number; body: string }> {
+  /**
+   * Sends one JSON request and returns the status, raw body and the
+   * `Server-Timing` header (null when the server sent none).
+   */
+  async request(
+    method: string,
+    path: string,
+    options: RequestOptions = {},
+  ): Promise<{ status: number; body: string; serverTiming: string | null }> {
     const headers: Record<string, string> = {
       apikey: options.apiKey ?? this.publishableKey,
       "Content-Type": "application/json",
@@ -64,7 +71,11 @@ export class SupabaseTestClient {
     if (options.body !== undefined) init.body = JSON.stringify(options.body);
     if (options.signal) init.signal = options.signal;
     const response = await this.fetch(`${this.url}${path}`, init);
-    return { status: response.status, body: await response.text() };
+    return {
+      status: response.status,
+      body: await response.text(),
+      serverTiming: response.headers?.get("Server-Timing") ?? null,
+    };
   }
 
   /** Password sign-in. Returns the status and, on 200, the access token (kept in memory only). */

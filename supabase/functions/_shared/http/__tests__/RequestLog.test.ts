@@ -27,6 +27,20 @@ describe("RequestLog.summary", () => {
     expect(JSON.parse(line)).toEqual({ fn: "delete-account", level: "info", status: 204, ms: 12 });
   });
 
+  it("adds rounded authMs and dbMs after ms when the steps ran", () => {
+    const line = RequestLog.summary({ fn: "complete-lesson", status: 200, ms: 1750.2, authMs: 2.6, dbMs: 1700.4 });
+    expect(line).toBe('{"fn":"complete-lesson","level":"info","status":200,"ms":1750,"authMs":3,"dbMs":1700}');
+  });
+
+  it("leaves dbMs out when the request never reached the database, but keeps a zero", () => {
+    const noDb = JSON.parse(RequestLog.summary({ fn: "complete-lesson", status: 401, ms: 4, authMs: 3, code: "UNAUTHENTICATED" }));
+    expect(noDb).not.toHaveProperty("dbMs");
+    expect(noDb.authMs).toBe(3);
+
+    const zero = JSON.parse(RequestLog.summary({ fn: "complete-lesson", status: 200, ms: 1, authMs: 0, dbMs: 0.2 }));
+    expect(zero).toMatchObject({ authMs: 0, dbMs: 0 });
+  });
+
   it("marks a 500 as error", () => {
     const line = RequestLog.summary({ fn: "complete-lesson", status: 500, ms: 5, code: "INTERNAL_ERROR" });
     expect(JSON.parse(line).level).toBe("error");
