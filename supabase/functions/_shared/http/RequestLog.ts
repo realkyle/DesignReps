@@ -8,6 +8,10 @@ export interface RequestSummary {
   ms: number;
   /** The API error code from the response body, when there was one. */
   code?: string;
+  /** Time spent checking the access token; absent if no token was checked. */
+  authMs?: number;
+  /** Time spent in the database call (gateway, PostgREST, pool, Postgres); absent if it never ran. */
+  dbMs?: number;
 }
 
 /**
@@ -30,10 +34,20 @@ export class RequestLog {
 
   /**
    * One line per request, e.g.
-   * `{"fn":"complete-lesson","level":"warn","status":404,"code":"LESSON_NOT_FOUND","ms":87}`.
+   * `{"fn":"complete-lesson","level":"warn","status":404,"code":"LESSON_NOT_FOUND","ms":87,"authMs":2,"dbMs":80}`.
+   * Step times are left out when the step never ran, so a missing `dbMs`
+   * means the request never reached the database.
    */
-  static summary({ fn, status, ms, code }: RequestSummary): string {
-    return JSON.stringify({ fn, level: RequestLog.levelFor(status), status, ...(code ? { code } : {}), ms: Math.round(ms) });
+  static summary({ fn, status, ms, code, authMs, dbMs }: RequestSummary): string {
+    return JSON.stringify({
+      fn,
+      level: RequestLog.levelFor(status),
+      status,
+      ...(code ? { code } : {}),
+      ms: Math.round(ms),
+      ...(authMs !== undefined ? { authMs: Math.round(authMs) } : {}),
+      ...(dbMs !== undefined ? { dbMs: Math.round(dbMs) } : {}),
+    });
   }
 
   /**
