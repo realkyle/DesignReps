@@ -1,0 +1,149 @@
+<!doctype html>
+<!--
+  Entity-relationship diagram of the DesignReps schema (supabase/SCHEMA.md).
+  Render: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless \
+    --screenshot=.github/assets/erd.png --window-size=1700,1150 --hide-scrollbars \
+    --force-device-scale-factor=1 .github/assets/erd.html
+  Every table and column here is checked against the migrations by
+  scripts/schema/__tests__/schemaDocs.test.ts; positions are by hand.
+-->
+<html><head><meta charset="utf-8"><title>DesignReps ERD</title><style>
+*{box-sizing:border-box}
+body{margin:0;background:#fff;font-family:"DejaVu Sans",-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:#1F2937}
+#c{position:relative;width:1700px;height:1150px}
+h1{position:absolute;left:60px;top:22px;margin:0;font-size:30px}
+.sub{position:absolute;left:60px;top:66px;font-size:18px;color:#4B5563}
+.t{position:absolute;width:480px;border:3px solid;border-radius:12px;background:#fff;overflow:hidden}
+.t h2{margin:0;height:56px;line-height:56px;padding:0 16px;font-size:24px;font-family:"DejaVu Sans Mono",Menlo,monospace;color:#fff}
+.t .note{font-weight:400;font-size:16px;font-family:"DejaVu Sans",Helvetica,sans-serif;opacity:.9;margin-left:10px}
+.r{display:flex;align-items:center;height:38px;padding:0 16px;border-top:1px solid #E5E7EB;font-size:18px}
+.r .n{font-family:"DejaVu Sans Mono",Menlo,monospace;flex:1}
+.r .ty{color:#4B5563;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:16px;margin-left:10px}
+.k{display:inline-block;min-width:34px;text-align:center;font-size:13px;font-weight:700;border-radius:5px;padding:2px 5px;margin-right:10px;color:#fff}
+.k.e{background:transparent}
+.pk{background:#B45309}.fk{background:#7C3AED}.uk{background:#0E7490}
+.cat{border-color:#2563EB}.cat h2{background:#2563EB}
+.usr{border-color:#059669}.usr h2{background:#059669}
+.ext{border-color:#6B7280;border-style:dashed}.ext h2{background:#6B7280}
+.lbl{position:absolute;font-size:16px;background:#fff;padding:0 4px;color:#1F2937;white-space:nowrap}
+.card{position:absolute;font-size:17px;font-weight:700;color:#DC2626;background:#fff;padding:0 3px}
+.legend{position:absolute;left:60px;top:1030px;font-size:17px;line-height:1.9;color:#374151}
+.sw{display:inline-block;width:18px;height:18px;border-radius:4px;vertical-align:-3px;margin:0 6px 0 18px}
+svg{position:absolute;left:0;top:0}
+</style></head><body><div id="c">
+
+<h1>DesignReps database: entity-relationship diagram</h1>
+<div class="sub">Postgres schema <code>public</code>, built by the 4 migrations in supabase/migrations/. RLS is on for every table.</div>
+
+<svg width="1700" height="1150">
+  <g stroke="#374151" stroke-width="3" fill="none">
+    <line x1="300" y1="230" x2="300" y2="330"/>              <!-- auth.users - users -->
+    <line x1="1400" y1="448" x2="1400" y2="560"/>            <!-- tracks - lessons -->
+    <line x1="540" y1="420" x2="610" y2="420"/>              <!-- users - progress -->
+    <line x1="1160" y1="600" x2="1090" y2="600"/>            <!-- lessons - progress -->
+    <polyline points="300,706 300,820 610,820"/>             <!-- users - events -->
+    <line x1="1160" y1="880" x2="1090" y2="880" stroke-dasharray="9 6"/> <!-- lessons - events (nullable) -->
+  </g>
+</svg>
+
+<!-- cardinality: the number at each end of a line -->
+<div class="card" style="left:308px;top:236px">1</div>
+<div class="card" style="left:308px;top:302px">1</div>
+<div class="lbl" style="left:330px;top:268px">id, on delete cascade</div>
+
+<div class="card" style="left:1408px;top:454px">1</div>
+<div class="card" style="left:1408px;top:532px">0..N</div>
+<div class="lbl" style="left:1450px;top:494px">track_id, cascade</div>
+
+<div class="card" style="left:542px;top:390px">1</div>
+<div class="card" style="left:560px;top:428px">0..N</div>
+
+<div class="card" style="left:1140px;top:570px">1</div>
+<div class="card" style="left:1092px;top:608px">0..N</div>
+
+<div class="card" style="left:308px;top:712px">1</div>
+<div class="card" style="left:560px;top:790px">0..N</div>
+<div class="lbl" style="left:330px;top:826px">user_id, cascade</div>
+
+<div class="card" style="left:1108px;top:850px">0..1</div>
+<div class="card" style="left:1092px;top:888px">0..N</div>
+
+<!-- auth.users (owned by Supabase Auth) -->
+<div class="t ext" style="left:60px;top:120px;height:110px">
+  <h2>auth.users<span class="note">Supabase Auth</span></h2>
+  <div class="r"><span class="k pk">PK</span><span class="n">id</span><span class="ty">uuid</span></div>
+</div>
+
+<!-- tracks -->
+<div class="t cat" style="left:1160px;top:110px;height:338px">
+  <h2>tracks<span class="note">shared catalog</span></h2>
+  <div class="r"><span class="k pk">PK</span><span class="n">id</span><span class="ty">uuid</span></div>
+  <div class="r"><span class="k uk">UK</span><span class="n">slug</span><span class="ty">text</span></div>
+  <div class="r"><span class="k e"></span><span class="n">title</span><span class="ty">text</span></div>
+  <div class="r"><span class="k e"></span><span class="n">description</span><span class="ty">text null</span></div>
+  <div class="r"><span class="k uk">UK</span><span class="n">position</span><span class="ty">integer</span></div>
+  <div class="r"><span class="k e"></span><span class="n">is_published</span><span class="ty">boolean</span></div>
+  <div class="r"><span class="k e"></span><span class="n">created_at</span><span class="ty">timestamptz</span></div>
+</div>
+
+<!-- users -->
+<div class="t usr" style="left:60px;top:330px;height:376px">
+  <h2>users<span class="note">profile + game state</span></h2>
+  <div class="r"><span class="k pk">PK FK</span><span class="n">id</span><span class="ty">uuid</span></div>
+  <div class="r"><span class="k e"></span><span class="n">xp</span><span class="ty">integer &ge; 0</span></div>
+  <div class="r"><span class="k e"></span><span class="n">level</span><span class="ty">smallint 1-5</span></div>
+  <div class="r"><span class="k e"></span><span class="n">streak_current</span><span class="ty">integer</span></div>
+  <div class="r"><span class="k e"></span><span class="n">streak_longest</span><span class="ty">integer</span></div>
+  <div class="r"><span class="k e"></span><span class="n">last_active_date</span><span class="ty">date null</span></div>
+  <div class="r"><span class="k e"></span><span class="n">tier</span><span class="ty">free | premium</span></div>
+  <div class="r"><span class="k e"></span><span class="n">created_at</span><span class="ty">timestamptz</span></div>
+</div>
+
+<!-- progress -->
+<div class="t usr" style="left:610px;top:330px;height:300px">
+  <h2>progress<span class="note">one row per user + lesson</span></h2>
+  <div class="r"><span class="k pk">PK FK</span><span class="n">user_id</span><span class="ty">uuid</span></div>
+  <div class="r"><span class="k pk">PK FK</span><span class="n">lesson_id</span><span class="ty">uuid</span></div>
+  <div class="r"><span class="k e"></span><span class="n">best_score</span><span class="ty">smallint</span></div>
+  <div class="r"><span class="k e"></span><span class="n">completion_count</span><span class="ty">integer &ge; 1</span></div>
+  <div class="r"><span class="k e"></span><span class="n">completed_at</span><span class="ty">timestamptz</span></div>
+  <div class="r"><span class="k e"></span><span class="n">last_completed_at</span><span class="ty">timestamptz</span></div>
+</div>
+
+<!-- lessons -->
+<div class="t cat" style="left:1160px;top:560px;height:452px">
+  <h2>lessons<span class="note">shared catalog</span></h2>
+  <div class="r"><span class="k pk">PK</span><span class="n">id</span><span class="ty">uuid</span></div>
+  <div class="r"><span class="k fk">FK</span><span class="n">track_id</span><span class="ty">uuid</span></div>
+  <div class="r"><span class="k uk">UK*</span><span class="n">slug</span><span class="ty">text</span></div>
+  <div class="r"><span class="k e"></span><span class="n">title</span><span class="ty">text</span></div>
+  <div class="r"><span class="k e"></span><span class="n">kind</span><span class="ty">lesson | scenario</span></div>
+  <div class="r"><span class="k uk">UK*</span><span class="n">position</span><span class="ty">integer</span></div>
+  <div class="r"><span class="k e"></span><span class="n">content</span><span class="ty">jsonb</span></div>
+  <div class="r"><span class="k e"></span><span class="n">is_published</span><span class="ty">boolean</span></div>
+  <div class="r"><span class="k e"></span><span class="n">created_at</span><span class="ty">timestamptz</span></div>
+  <div class="r"><span class="k e"></span><span class="n">updated_at</span><span class="ty">timestamptz</span></div>
+</div>
+
+<!-- events -->
+<div class="t usr" style="left:610px;top:720px;height:262px">
+  <h2>events<span class="note">usage log, no answers</span></h2>
+  <div class="r"><span class="k pk">PK</span><span class="n">id</span><span class="ty">bigint identity</span></div>
+  <div class="r"><span class="k fk">FK</span><span class="n">user_id</span><span class="ty">uuid</span></div>
+  <div class="r"><span class="k e"></span><span class="n">type</span><span class="ty">4 event types</span></div>
+  <div class="r"><span class="k fk">FK</span><span class="n">lesson_id</span><span class="ty">uuid null</span></div>
+  <div class="r"><span class="k e"></span><span class="n">occurred_at</span><span class="ty">timestamptz</span></div>
+</div>
+
+<div class="legend">
+  <span class="k pk">PK</span>primary key
+  <span class="k fk" style="margin-left:18px">FK</span>foreign key
+  <span class="k uk" style="margin-left:18px">UK</span>unique (UK* = unique together with track_id)<br>
+  <span class="sw" style="background:#2563EB;margin-left:0"></span>shared catalog
+  <span class="sw" style="background:#059669"></span>per-user data
+  <span class="sw" style="background:#6B7280"></span>owned by Supabase Auth
+  <span style="margin-left:18px">dashed line: nullable, on delete set null</span><br>
+  Deleting an auth account cascades to users, then to that user's progress and events.
+</div>
+
+</div></body></html>

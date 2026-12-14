@@ -14,6 +14,8 @@ Coding interviews have LeetCode for daily practice. System design has scattered 
 
 The backend is the main technical focus. The mobile app is intentionally a thin client.
 
+**Backend docs:** [API reference](api/README.md) · [database schema and ERD](supabase/SCHEMA.md) · [Row Level Security summary](supabase/SECURITY.md). A test checks them against the migrations (names, grants, RLS).
+
 **Built so far:**
 - the database schema, built only through migrations
 - email/password sign-in with protected screens
