@@ -1,4 +1,10 @@
 <!doctype html>
+<!--
+  Architecture diagram for README.md.
+  Render: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless \
+    --screenshot=.github/assets/architecture.png --window-size=1590,2400 --hide-scrollbars \
+    file://$PWD/.github/assets/architecture.html   (run from the repo root)
+-->
 <html><head><meta charset="utf-8"><style>
 *{box-sizing:border-box}
 body{margin:0;background:#fff;font-family:"DejaVu Sans",-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:#1F2937}
@@ -27,7 +33,7 @@ svg{position:absolute;left:0;top:0}
 
 <!-- zones -->
 <div class="zlabel" style="left:50px;top:66px;color:#2563EB">STUDENT DEVICE</div>
-<div class="zsub" style="left:440px;top:74px;color:#2563EB">iOS (Android later)</div>
+<div class="zsub" style="left:440px;top:74px;color:#2563EB">tested on iPhone via Expo Go</div>
 <div class="zone" style="left:44px;top:105px;width:572px;height:860px;border-color:#2563EB"></div>
 
 <div class="zlabel" style="left:918px;top:66px;color:#059669">SUPABASE CLOUD</div>
@@ -37,7 +43,7 @@ svg{position:absolute;left:0;top:0}
 <!-- device boxes -->
 <div class="box dev" style="left:77px;top:138px;width:506px;height:250px">
   <h3>UI Screens (React Native)</h3>
-  <p>Sign in / Create account · Home (lesson path)<br>Lesson player + results · Progress<br>Delete account · Scenario practice (planned)</p>
+  <p>Sign in / Create account · Home (lesson path)<br>Lesson player + results · Progress<br>Delete account</p>
 </div>
 <div class="box dev" style="left:77px;top:425px;width:506px;height:215px">
   <h3>Lesson Engine</h3>
@@ -125,12 +131,12 @@ svg{position:absolute;left:0;top:0}
   <p style="line-height:1.6">App code (TypeScript)<br>Lesson JSON files<br>SQL migrations + tests<br>Edge Function code</p>
 </div>
 <div class="box pipe" style="left:449px;top:2098px;width:288px;height:132px">
-  <h3>Expo EAS Build</h3>
-  <p>Cloud iOS builds</p>
+  <h3>GitHub Actions CI</h3>
+  <p>Jest · typecheck · lint</p>
 </div>
 <div class="box pipe" style="left:790px;top:2098px;width:412px;height:132px">
-  <h3>TestFlight / App Store</h3>
-  <p>iOS first; Google Play later</p>
+  <h3>Expo Go</h3>
+  <p>runs the app from<br>the local dev server</p>
 </div>
 <div class="box pipe" style="left:480px;top:2244px;width:722px;height:110px;padding-top:12px">
   <h3 style="font-size:24px;margin-bottom:8px">Supabase CLI</h3>
@@ -142,7 +148,7 @@ svg{position:absolute;left:0;top:0}
 <div class="lbl" style="left:640px;top:772px">POST answers + JWT</div>
 <div class="lbl" style="left:650px;top:878px">XP / streak result</div>
 <div class="lbl" style="left:1242px;top:892px;font-size:17px">rpc, 1 transaction</div>
-<div class="lbl" style="left:690px;top:1925px;width:128px;text-align:right;color:#7E22CE;line-height:1.15">installs app<br>on device</div>
+<div class="lbl" style="left:690px;top:1925px;width:128px;text-align:right;color:#7E22CE;line-height:1.15">loads app<br>on device</div>
 
 <svg width="1590" height="2400">
   <defs>
@@ -174,7 +180,6 @@ svg{position:absolute;left:0;top:0}
   </g>
   <g stroke="#9333EA" stroke-width="3.5" fill="none">
     <line x1="403" y1="2164" x2="441" y2="2164" marker-end="url(#ap)"/>
-    <line x1="743" y1="2164" x2="782" y2="2164" marker-end="url(#ap)"/>
     <line x1="403" y1="2295" x2="471" y2="2295" marker-end="url(#ap)"/>
     <polyline points="1208,2295 1414,2295 1414,1983" marker-end="url(#ap)"/>
     <polyline points="826,2091 826,985 330,985 330,975" stroke-dasharray="10 7" marker-end="url(#ap)"/>

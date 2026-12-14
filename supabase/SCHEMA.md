@@ -4,6 +4,7 @@ The Postgres schema behind DesignReps, as the migrations in [`migrations/`](migr
 
 - **Who can read and write what:** [`SECURITY.md`](SECURITY.md) (Row Level Security and function grants).
 - **What clients can call:** [`../api/README.md`](../api/README.md).
+- **What goes in `lessons.content`:** the lesson format, [`../content/README.md`](../content/README.md).
 - **Kept in sync by a test:** `scripts/schema/__tests__/schemaDocs.test.ts` reads the migrations and fails if a table, column, trigger, index or function here is missing, if this page names a table or column that doesn't exist, or if a function's security mode is wrong. It checks names and security modes; the types, defaults and constraints below were checked by hand against the SQL (Dec 13, 2026).
 
 | Migration | Adds |

@@ -6,8 +6,9 @@ Lessons are plain JSON files, so a new lesson or a whole new track is a content 
 |---|---|
 | **Location** | `content/<track-slug>/NN-<lesson-slug>.json`, e.g. `content/system-design/01-scaling-basics.json` |
 | **Validated by** | `src/lib/lessons/lessonSchema.ts` (the single source of truth for this format) |
-| **Checked automatically** | `npm test` validates every file in `content/`, so a broken lesson can't be merged |
+| **Checked automatically** | `npm test` validates every lesson file under `content/<track>/`, so a broken lesson can't be merged (`tracks.json` is checked when the seed is built) |
 | **Loaded into the database** | Each file becomes one row in `lessons`. `slug`, `title`, `kind` and `position` become columns, and the rest is stored in `lessons.content` (JSON) |
+| **Database docs** | The `tracks` and `lessons` tables: [`supabase/SCHEMA.md`](../supabase/SCHEMA.md); who can read them: [`supabase/SECURITY.md`](../supabase/SECURITY.md) |
 
 ---
 
@@ -81,7 +82,48 @@ Lessons are plain JSON files, so a new lesson or a whole new track is a content 
 |---|---|---|
 | `title` | string | 1–200 chars |
 | `url` | string | Must start with `https://` |
-| `license` | string | Optional. Set it when the license requires credit, e.g. `"CC BY 4.0"` for the System Design Primer |
+| `license` | string | Optional; 1–50 chars. Set it when the license requires credit, e.g. `"CC BY 4.0"` for the System Design Primer |
+
+## Track rules
+
+`npm test` also checks each track folder as a whole:
+
+- Every `.json` file is named `NN-<slug>.json` (two digits), where `NN` equals `position` and `<slug>` equals `slug`.
+- Slugs are unique within the track.
+- Positions run 1, 2, 3 … with no gaps. Lessons unlock in position order.
+
+## Tracks: `content/tracks.json`
+
+A JSON array with one entry per track. Each track's lessons live in the folder named by its `slug`.
+
+```json
+[
+  {
+    "slug": "system-design",
+    "title": "System Design Fundamentals",
+    "description": "Core building blocks for system design interviews: scaling, load balancing, caching, databases and more.",
+    "position": 1
+  }
+]
+```
+
+| Field | Type | Rules |
+|---|---|---|
+| `slug` | string | `lower-kebab-case`; the folder name |
+| `title` | string | 1–80 chars |
+| `description` | string | 1–300 chars |
+| `position` | integer | ≥ 1; order of tracks in the app |
+
+Validated by `trackSchema` in `src/lib/lessons/SeedSql.ts` when `npm run seed:build` runs (not by `npm test`). Only folders listed here are loaded into the database: a folder missing from this file is still checked by `npm test`, but never seeded.
+
+## From file to database
+
+1. `npm run seed:build` validates every lesson again and writes `supabase/seed.sql` (generated; don't edit it by hand).
+2. Locally, `npx supabase db reset` applies the migrations and then the seed. For production, `npm run seed:push` builds the seed and applies it to the linked project.
+
+The seed **upserts** by natural key (track `slug`; track + lesson `slug`), so running it again updates lessons in place and keeps their IDs. That matters because `progress` rows point at lesson IDs. Every seeded track and lesson is set to `is_published = true`; nothing in `content/` is a draft.
+
+**The answers are readable.** `correctChoiceId` and `explanation` are stored in `lessons.content`, which any signed-in user can read for published lessons. Grading happens only on the server (`complete_lesson()`), so a user who reads the answers can pass a lesson, but still earns its XP at most once and can't send a score.
 
 ## Scenarios
 

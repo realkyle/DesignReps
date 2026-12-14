@@ -1,6 +1,6 @@
 # API reference
 
-Everything the DesignReps app can call on the backend, on one page. Each write has a full contract in this folder (request, response, errors, rules, test plan); this page is the index and the short form. The database behind it is described in [`supabase/SCHEMA.md`](../supabase/SCHEMA.md), and who may do what in [`supabase/SECURITY.md`](../supabase/SECURITY.md).
+Everything the DesignReps app can call on the backend, on one page. Each write has a full contract in this folder (request, response, errors, rules, test plan); this page is the index and the short form. The database behind it is described in [`supabase/SCHEMA.md`](../supabase/SCHEMA.md), and who may do what in [`supabase/SECURITY.md`](../supabase/SECURITY.md); the lesson JSON that the reads return is specified in [`content/README.md`](../content/README.md).
 
 **Base URL:** `{SUPABASE_URL}`, the project URL. The app reads it from `EXPO_PUBLIC_SUPABASE_URL`.
 
