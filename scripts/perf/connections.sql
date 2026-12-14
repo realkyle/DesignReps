@@ -1,8 +1,10 @@
 -- Database connections while the load test runs (read-only).
 --
--- Run in the dashboard SQL Editor 2-3 times during the sustained phase of
--- `npm run perf:load -- 50 30` (about 60 s of load), and once before it.
--- Paste each result into the work log with the time it was run.
+-- Paste this file's contents into the dashboard SQL Editor (not its path).
+-- Run queries 1-4 2-3 times during the sustained phase of
+-- `npm run perf:load -- 50 30` (about 60 s of load); run query 5 before and
+-- after the load (see the end of this file). Paste each result into the work
+-- log with the time it was run.
 --
 -- How to read it (Decisions, Dec 2):
 --   * user `authenticator` is PostgREST (the Data API), which the
@@ -34,7 +36,8 @@ where rolname = 'authenticator';
 -- 5. Postgres's own time for complete_lesson (Query Performance shows the
 --    same numbers). Compare with the load test's "db" line: what the
 --    function waited minus what Postgres worked is time spent before Postgres
---    (gateway, PostgREST, waiting for a connection). Run after the load.
+--    (gateway, PostgREST, waiting for a connection). Run before and after
+--    the load, and subtract (see the end of this file).
 select calls,
        round(mean_exec_time::numeric, 1) as mean_ms,
        round(max_exec_time::numeric, 1) as max_ms,
@@ -44,10 +47,16 @@ where query ilike '%complete_lesson%'
   and query not ilike '%pg_stat_statements%'
 order by calls desc;
 
--- Before the load (once): clear the statistics so step 5 shows only this
--- run. It resets counters, not data. Left commented so this file stays
--- read-only; or use Query Performance's reset button instead.
--- select extensions.pg_stat_statements_reset();
+-- Isolating one run: take a before and an after snapshot, and subtract.
+-- Run query 5 (or read the complete_lesson row in the dashboard's Query
+-- Performance) once before the load and once after. This run's calls and
+-- total time are the differences; its mean is (total after - total before) /
+-- (calls after - calls before). The max can't be separated this way: it is
+-- the highest over all calls since the last reset.
+-- Don't reset the statistics instead: pg_stat_statements_reset() is not
+-- callable by the dashboard's SQL Editor role (Dec 5: "Function with name
+-- extensions.pg_stat_statements_reset does not exist"), and a reset would
+-- also clear the history other checks rely on.
 
 -- PostgREST's configured pool size is not stored in Postgres. Read it from
 -- the dashboard (Project Settings > Data API, if a pool setting is shown).

@@ -95,7 +95,11 @@ async function main(): Promise<void> {
     console.log(`    p50 ${ms(p.p50Ms)}   p95 ${ms(p.p95Ms)}   max ${ms(p.maxMs)}   ok ${p.ok}   failed ${p.failed} (${failures(p)})`);
     console.log(`    ${server(p)}`);
   }
-  const total = 1 + r.phases.reduce((sum, p) => sum + p.requests, 0);
+  const a = r.all;
+  const under = (100 * (a.requests - a.overTarget)) / a.requests;
+  console.log(`  all requests (${a.requests}, cold start included): p50 ${ms(a.p50Ms)}   p95 ${ms(a.p95Ms)}   max ${ms(a.maxMs)}`);
+  console.log(`    ${a.overTarget} at or over ${ms(a.targetMs)}; ${a.requests - a.overTarget} under (${under.toFixed(1)}%; the target is 95%)`);
+  const total = a.requests;
   console.log(`  total: ${total} requests, ${r.failed} failed (${((100 * r.failed) / total).toFixed(2)}% error rate)`);
   if ("removedAfter" in outcome) {
     console.log(`  cleanup: deleted ${outcome.removedAfter} load accounts`);
