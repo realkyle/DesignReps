@@ -2,9 +2,9 @@
 
 **Show up daily. Design better.**
 
-A Duolingo-style mobile app for practicing **system design** for software-engineering interviews. Short, daily, gamified lessons cover the core concepts (scaling, caching, load balancing, databases), plus guided exercises on classic prompts like *design a URL shortener*. Streaks, XP and levels turn system design into a habit instead of a last-minute cram.
+A Duolingo-style mobile app for practicing **system design** for software-engineering interviews. Short, daily, gamified lessons teach one concept at a time (the first two: scaling basics and load balancing), and the same format supports guided exercises on classic prompts like *design a URL shortener*. Streaks, XP and levels turn system design into a habit instead of a last-minute cram.
 
-> In active development. MVP targeting the iOS App Store, with Android as a secondary target.
+> **Current state:** the app works end to end against the production backend and runs on phones through Expo Go. Two sample lessons are seeded; the full lesson set is not written yet, and the app has not been submitted to an app store.
 
 ## Why I'm building it
 
@@ -14,9 +14,9 @@ Coding interviews have LeetCode for daily practice. System design has scattered 
 
 The backend is the main technical focus. The mobile app is intentionally a thin client.
 
-**Backend docs:** [API reference](api/README.md) · [database schema and ERD](supabase/SCHEMA.md) · [Row Level Security summary](supabase/SECURITY.md). A test checks them against the migrations (names, grants, RLS).
+**Docs:** [API reference](api/README.md) · [database schema and ERD](supabase/SCHEMA.md) · [Row Level Security summary](supabase/SECURITY.md) · [lesson content format](content/README.md). A test checks the three backend pages against the migrations (names, grants, RLS).
 
-**Built so far:**
+**Built:**
 - the database schema, built only through migrations
 - email/password sign-in with protected screens
 - the lesson path, lesson player and results screens
@@ -26,7 +26,7 @@ The backend is the main technical focus. The mobile app is intentionally a thin 
 - usage-event logging for metrics
 - the lesson content format and its validator
 
-All of it is covered by 290+ automated tests. **In progress:** the first full set of lessons and the TestFlight release.
+All of it is covered by about 590 automated tests (483 Jest, 108 pgTAP, plus a two-session concurrency test).
 
 - **Server-authoritative game logic.** XP, streaks, levels and lesson unlocks are computed on the server, never on the device: the app sends the user's answers, not a score. A modified client can't award itself points.
   - The rules run in one PostgreSQL function, `complete_lesson()`, inside a single transaction:
@@ -46,7 +46,7 @@ All of it is covered by 290+ automated tests. **In progress:** the first full se
 - **Reproducible backend.**
   - A normalized 5-table schema (`users`, `tracks`, `lessons`, `progress`, `events`) built only through version-controlled SQL migrations.
   - Lessons are loaded by a seed script.
-  - Migrations, functions and seed data all live in the repo, so the backend can be recreated on a fresh project. A full rebuild test is planned.
+  - Migrations, functions and seed data all live in the repo; `npx supabase db reset` rebuilds the local database from them.
 - **Tested and measured.**
   - Jest unit tests cover the app logic and the Edge Function handlers, with dependencies injected so no network is needed.
   - pgTAP database tests cover Row Level Security, grading and game rules, the deletion cascade and event logging.
@@ -61,11 +61,11 @@ All of it is covered by 290+ automated tests. **In progress:** the first full se
 | Mobile | React Native 0.88, Expo SDK 58, TypeScript, Expo Router |
 | Backend | Supabase: PostgreSQL, Auth, Row Level Security, Edge Functions (TypeScript/Deno) |
 | Testing | Jest (app and Edge Function handlers), pgTAP (database), a two-session concurrency test |
-| Delivery | Expo EAS Build/Submit, TestFlight, App Store |
+| Delivery | GitHub Actions CI, Supabase CLI (migrations, functions, seed), Expo Go for on-device testing |
 
 ## Architecture
 
-![DesignReps architecture: the app on the student's device talks to Supabase Auth, the auto-generated REST API (reads plus the log_event function) and two Edge Functions, complete-lesson and delete-account. Everything is backed by PostgreSQL, where Row Level Security makes clients read-only and the complete_lesson function grades and awards progress in one transaction. GitHub, Expo EAS and the Supabase CLI build and deploy it.](.github/assets/architecture.png)
+![DesignReps architecture: the app on the student's device talks to Supabase Auth, the auto-generated REST API (reads plus the log_event function) and two Edge Functions, complete-lesson and delete-account. Everything is backed by PostgreSQL, where Row Level Security makes clients read-only and the complete_lesson function grades and awards progress in one transaction. GitHub Actions checks every change, the Supabase CLI deploys the backend, and Expo Go runs the app on a phone.](.github/assets/architecture.png)
 
 1. The student signs in; Supabase Auth returns a JWT session token.
 2. The app reads lessons and the student's own progress through Supabase's REST API. Row Level Security filters every query to that student's rows.
@@ -77,8 +77,8 @@ All of it is covered by 290+ automated tests. **In progress:** the first full se
 
 ## Engineering practices
 
-- Every feature and fix ships on its own branch through a pull request; releases will be tagged starting with the first App Store build.
-- Type-check, lint and tests run before every merge.
+- Every feature and fix ships on its own branch through a pull request.
+- CI (GitHub Actions) runs the Jest tests, type-check and lint on every pull request; the pgTAP and concurrency tests run locally against the Supabase stack in Docker.
 - API behavior is specified first ([`api/complete-lesson.md`](api/complete-lesson.md)), then implemented and tested against that contract.
 - The schema changes only through migrations in [`supabase/migrations`](supabase/migrations); the lesson format is documented in [`content/README.md`](content/README.md).
 - No secrets in the repository. Server keys live only in Supabase's secret store; the app ships only the publishable key.
