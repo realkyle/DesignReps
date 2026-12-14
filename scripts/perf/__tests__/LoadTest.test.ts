@@ -134,6 +134,24 @@ describe("LoadTest.run", () => {
     expect(sustained.requestsPerSecond).toBe(250);
     expect(report.failed).toBe(0);
     expect(stats.completeCalls).toBe(551);
+    // Every call together: 1 x 900 + 50 x 100..149 + 500 x 200. None reaches 1 s.
+    expect(report.all).toEqual({ requests: 551, p50Ms: 200, p95Ms: 200, maxMs: 900, targetMs: 1000, overTarget: 0 });
+  });
+
+  it("counts every slow call across phases in the all-requests summary, not just one per phase", async () => {
+    // Cold start 1200 ms; burst: users 0-3 take 1100 ms, the rest 100; sustained:
+    // users 0-1 take 1500 ms on their 3rd call, everything else 300 ms.
+    // Per-phase p95s (burst 1100, sustained 300) can't show that 7 calls crossed 1 s.
+    const { loadTest, time } = fakeSupabase((token, call) => {
+      if (token === "probe") return { ms: 1200 };
+      if (call === 0) return { ms: userIndex(token) < 4 ? 1100 : 100 };
+      return { ms: call === 3 && userIndex(token) < 2 ? 1500 : 300 };
+    });
+
+    const report = await time.drive(loadTest.run(session(10), PLAN));
+
+    expect(report.phases[1].p95Ms).toBe(300);
+    expect(report.all).toMatchObject({ requests: 111, maxMs: 1500, targetMs: 1000, overTarget: 7 });
   });
 
   it("reads each response's Server-Timing header into the phase's server split", async () => {
@@ -299,6 +317,33 @@ describe("LoadTest.summarize", () => {
       samples: 1,
       total: { p50Ms: 4, p95Ms: 4, maxMs: 4 },
       auth: { p50Ms: 1, p95Ms: 1, maxMs: 1 },
+    });
+  });
+});
+
+describe("LoadTest.overall", () => {
+  it("counts a call of exactly the target as not under it, and one just below as under", () => {
+    const calls: Call[] = [
+      { outcome: "200", ms: 999 },
+      { outcome: "200", ms: 1000 },
+      { outcome: "200", ms: 1001 },
+    ];
+    expect(LoadTest.overall(calls, 1000)).toMatchObject({ requests: 3, overTarget: 2 });
+  });
+
+  it("includes failed calls, so a fast failure counts under and a timeout counts over", () => {
+    const calls: Call[] = [
+      ...Array.from({ length: 18 }, (_, i) => ({ outcome: "200", ms: 100 + i })),
+      { outcome: "500", ms: 5 },
+      { outcome: "timeout", ms: 10_000 },
+    ];
+    expect(LoadTest.overall(calls, 1000)).toEqual({
+      requests: 20,
+      p50Ms: 108,
+      p95Ms: 117,
+      maxMs: 10_000,
+      targetMs: 1000,
+      overTarget: 1,
     });
   });
 });

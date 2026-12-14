@@ -61,12 +61,26 @@ export interface PhaseReport {
   server: ServerPhaseTiming;
 }
 
+/**
+ * Every request in the run together (cold start, burst, sustained): what the
+ * contract's target counts ("95% of requests under 1 s"). Per-phase
+ * percentiles only bound how many requests crossed the target; this counts them.
+ */
+export interface OverallReport extends LatencySummary {
+  requests: number;
+  /** The latency target this report counts against, in ms. */
+  targetMs: number;
+  /** Requests not under the target (`ms >= targetMs`), failed ones included. */
+  overTarget: number;
+}
+
 /** The whole run. `failed` counts every request, the cold-start call included. */
 export interface LoadReport {
   lessonId: string;
   users: number;
   coldStart: Call;
   phases: PhaseReport[];
+  all: OverallReport;
   failed: number;
 }
 
@@ -89,6 +103,9 @@ export interface LoadReport {
  * `now` and `timer` are injected so tests can fake time.
  */
 export class LoadTest {
+  /** The contract's latency target (api/complete-lesson.md, Performance target). */
+  static readonly TARGET_MS = 1000;
+
   private constructor(
     private readonly client: SupabaseTestClient,
     private readonly now: () => number,
@@ -128,13 +145,25 @@ export class LoadTest {
       return perUser.flat();
     });
 
-    const phases = [burst, sustained];
+    const phases = [burst.report, sustained.report];
     return {
       lessonId: lesson.id,
       users: session.userTokens.length,
       coldStart,
       phases,
+      all: LoadTest.overall([coldStart, ...burst.calls, ...sustained.calls], LoadTest.TARGET_MS),
       failed: (coldStart.outcome === "200" ? 0 : 1) + phases.reduce((sum, p) => sum + p.failed, 0),
+    };
+  }
+
+  /** Percentiles and the count not under `targetMs` across every call. Exposed for tests. */
+  static overall(calls: readonly Call[], targetMs: number): OverallReport {
+    const ms = calls.map((c) => c.ms);
+    return {
+      requests: calls.length,
+      ...LatencyStats.summarize(ms),
+      targetMs,
+      overTarget: ms.filter((v) => v >= targetMs).length,
     };
   }
 
@@ -175,10 +204,10 @@ export class LoadTest {
     return timing;
   }
 
-  private async phase(name: string, send: () => Promise<Call[]>): Promise<PhaseReport> {
+  private async phase(name: string, send: () => Promise<Call[]>): Promise<{ report: PhaseReport; calls: Call[] }> {
     const started = this.now();
     const calls = await send();
-    return LoadTest.summarize(name, calls, this.now() - started);
+    return { report: LoadTest.summarize(name, calls, this.now() - started), calls };
   }
 
   /** One request, never throwing: every way it can end becomes an outcome. */

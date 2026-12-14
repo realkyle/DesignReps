@@ -49,7 +49,7 @@ All of it is covered by 290+ automated tests. **In progress:** the first full se
   - Jest unit tests cover the app logic and the Edge Function handlers, with dependencies injected so no network is needed.
   - pgTAP database tests cover Row Level Security, grading and game rules, the deletion cascade and event logging.
   - A two-session concurrency test checks the double-submit case.
-  - Planned: performance (95% of `complete-lesson` calls under 1 s) and load testing at 50 concurrent users.
+  - Measured in production: one user at a time, `complete-lesson` p95 is 565 ms (target: under 1 s). At 50 users at once, 1,551 requests had 0 failures, but throughput levels off at about 26 completions per second on the smallest compute plan, so p95 rises to 2.8 s. At a realistic 10 users at once, all 311 requests finished under 1 s with 0 failures (p95 536 ms). Per-step timing showed the wait comes before Postgres, which spends about 98 ms per call. This ceiling is documented as a known limit in the [contract](api/complete-lesson.md#performance-target).
 - **Clean architecture.** Screens stay thin; domain logic lives in small, dependency-injected TypeScript classes that are unit tested without a network or device.
 
 ## Tech stack

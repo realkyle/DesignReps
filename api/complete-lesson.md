@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | v1, approved Oct 18, 2026; v1.1, Nov 29, 2026 (the ID format is a shape rule; see [Errors](#errors)); v1.2, Dec 2, 2026 (per-step timing in the log line and a `Server-Timing` response header; see [Logging and timing](#logging-and-timing)). The implementation must follow this document; change the contract first, then the code. |
+| **Status** | v1, approved Oct 18, 2026; v1.1, Nov 29, 2026 (the ID format is a shape rule; see [Errors](#errors)); v1.2, Dec 2, 2026 (per-step timing in the log line and a `Server-Timing` response header; see [Logging and timing](#logging-and-timing)); v1.3, Dec 13, 2026 (the 1 s target is stated for realistic load, and the ~26 req/s ceiling on the Nano plan is a known limit; see [Performance target](#performance-target)). The implementation must follow this document; change the contract first, then the code. |
 | **Type** | Supabase Edge Function (TypeScript / Deno) |
 | **Endpoint** | `POST {SUPABASE_URL}/functions/v1/complete-lesson` |
 | **Auth** | Signed-in user (Supabase Auth access token) |
@@ -218,6 +218,34 @@ The whole request runs as **one database transaction**: either everything below 
 ## Performance target
 
 95% of requests finish in **under 1 second**, measured from Edge Function logs during user testing (plan metric 4).
+
+*Scoped in v1.3 (Dec 13, 2026; fix option A, the work log's "Find the load bottleneck" entry).* The target applies at **realistic load**: up to 10 users completing lessons at the same time, checked with `npm run perf:load -- 10 30` against production. It is judged as the metric is worded: 95% of all requests in the run (cold start, burst and sustained together) finish under 1 s, with 0 failed. The load test's `all requests` line gives this directly: the p95 over every request and the exact count over 1 s. Per-phase percentiles can't: they bound that count but don't give it. It is not promised at 50 simultaneous users on the current plan.
+
+**Result at realistic load (production, Dec 13, 2026 Pacific; 04:54 UTC Dec 14): met.** 311 requests, **0 failed**; over all requests p50 380 ms, **p95 536 ms**, max 960 ms; **0 of 311 at or over 1 s**.
+
+| Phase | Client p50 / p95 / max | Server `db` p50 / p95 | Throughput |
+|---|---|---|---|
+| Cold start (1 call) | 960 ms | 500 ms | |
+| Burst (10 first completions at the same instant) | 932 / 934 / 934 ms | 737 / 799 ms | 10.7 req/s |
+| Sustained (300 repeats) | 378 / 492 / 605 ms | 326 / 446 ms | 25.7 req/s |
+| **All requests** | **380 / 536 / 960 ms** | | |
+
+The burst is the worst case and sits close to 1 s: every user's first completion starts at the same instant, and about 190 ms of each is spent outside the function (mostly opening new connections). A run 14 minutes earlier, before the `all requests` line existed, had a burst p95 of 1,028 ms and a sustained max of 1,030 ms, also with 0 failed; its share under 1 s could only be bounded (92.0-97.7%). So a burst of 10 can cross 1 s from run to run, while the run as a whole stays well under the target.
+
+**Known limit: about 26 completions per second on the Nano compute plan.** Measured in production on Dec 5, 2026 (`npm run perf:load -- 50 30`, 1,551 requests, 0 failed):
+
+| What | Measured |
+|---|---|
+| Throughput | 26.4 req/s sustained (26.2 req/s on Nov 30 at a third of the load: the same ceiling) |
+| Client p50 / p95 (sustained) | 1,832 / 2,829 ms |
+| `db` step p50, as the function sees it | 1,776 ms |
+| Time inside Postgres per call | about 98 ms (Query Performance before/after: 1,551 calls, about 152 s) |
+| PostgREST connections | 11 open, mostly idle; `max_connections` 60 |
+| Database CPU during the load | 77-79% |
+
+So about 1.68 s of each request under 50 users is spent before Postgres runs the call, while the connection pool sits mostly idle. The best explanation is the shared Nano CPU, which runs Postgres, PostgREST and the gateway together, limiting PostgREST and the gateway to about 26 req/s. It is not proven per process. Above that rate, requests do not fail; they queue, so latency grows with the number of users at once.
+
+Why this is acceptable for now: 26 completions per second is about 94,000 per hour, far more than the planned 10+ in-person testers produce. If real load approaches it, the fixes are (B) a bigger compute size, which is also the direct test of the CPU explanation, or (C) calling Postgres directly through the transaction pooler instead of PostgREST.
 
 ## Logging and timing
 
